@@ -4,20 +4,25 @@
 
 #include "src/config.h"
 #include "src/hal/display.h"   // gfx
+#include "src/pure/screensaver_shuffle.h"
 #include "src/state.h"         // FS, prefs
 
 namespace Screensavers {
 
+static_assert(MAX_SLOTS <= 32, "s_seenMask bitmask requires MAX_SLOTS <= 32");
+
 // File-private state. Cached at loadSettings(); mutators below keep both
 // the in-memory copy and the NVS value in sync.
-static Mode    s_mode      = Mode::Single;
-static int     s_cycleIdx  = 0;     // next slot index to use in Cycle order
-static int     s_lastShown = -1;    // last slot shown (Shuffle anti-repeat)
+static Mode     s_mode      = Mode::Single;
+static int      s_cycleIdx  = 0;     // next slot index to use in Cycle order
+static int      s_lastShown = -1;    // last slot shown (round-boundary anti-repeat)
+static uint32_t s_seenMask  = 0u;    // slots already shown in current Shuffle round
 
 // NVS keys — file-private; nothing outside this file should reference them.
 static constexpr const char* kKeyMode      = "cfg_ss_mode";
 static constexpr const char* kKeyCycleIdx  = "cfg_ss_idx";
 static constexpr const char* kKeyLastShown = "cfg_ss_last";
+static constexpr const char* kKeySeenMask  = "cfg_ss_seen";
 
 static constexpr const char* kDir = "/screensavers";
 
@@ -79,14 +84,17 @@ void loadSettings() {
   s_cycleIdx  = prefs.getInt(kKeyCycleIdx, 0);
   if (s_cycleIdx < 0) s_cycleIdx = 0;
   s_lastShown = prefs.getInt(kKeyLastShown, -1);
+  s_seenMask  = prefs.getUInt(kKeySeenMask, 0u);
 }
 
 void setMode(Mode m) {
   s_mode = m;
   prefs.putInt(kKeyMode, (int)m);
-  // Reset the cycle pointer so a fresh mode starts from slot 0.
+  // Reset rotation state so a fresh mode starts cleanly.
   s_cycleIdx = 0;
+  s_seenMask = 0u;
   prefs.putInt(kKeyCycleIdx, 0);
+  prefs.putUInt(kKeySeenMask, 0u);
 }
 
 Mode currentMode() { return s_mode; }
@@ -104,12 +112,15 @@ bool installFromTemp(int slot, const String& tmpPath) {
     return false;
   }
   // New image enters the rotation on the next sleep. Resetting the cycle
-  // pointer ensures the newly-populated slot is reached predictably, and
-  // clearing `last` lets Shuffle pick it.
+  // pointer ensures the newly-populated slot is reached predictably; clearing
+  // this slot's seen bit lets Shuffle show it in the current round without
+  // discarding progress on the other slots.
   s_cycleIdx  = 0;
-  s_lastShown = -1;
+  s_seenMask &= ~(1u << static_cast<unsigned>(slot));
+  if (s_lastShown == slot) s_lastShown = -1;
   prefs.putInt(kKeyCycleIdx, 0);
-  prefs.putInt(kKeyLastShown, -1);
+  prefs.putUInt(kKeySeenMask, s_seenMask);
+  prefs.putInt(kKeyLastShown, s_lastShown);
   return true;
 }
 
@@ -118,9 +129,11 @@ void deleteSlot(int slot) {
   String p = slotPath(slot);
   if (FS.exists(p)) FS.remove(p);
   s_cycleIdx  = 0;
-  s_lastShown = -1;
+  s_seenMask &= ~(1u << static_cast<unsigned>(slot));
+  if (s_lastShown == slot) s_lastShown = -1;
   prefs.putInt(kKeyCycleIdx, 0);
-  prefs.putInt(kKeyLastShown, -1);
+  prefs.putUInt(kKeySeenMask, s_seenMask);
+  prefs.putInt(kKeyLastShown, s_lastShown);
 }
 
 bool drawNext() {
@@ -143,16 +156,17 @@ bool drawNext() {
   if (count == 0) return false;
 
   int pick = slots[0];
-  if (s_mode == Mode::Shuffle && count > 1) {
-    // Bounded retry to avoid an immediate repeat; if the RNG keeps landing
-    // on the same slot (very rare with count >= 2), the guard prevents an
-    // infinite loop and accepts the repeat after enough tries.
-    int guard = 12;
-    do {
-      pick = slots[(int)(esp_random() % (uint32_t)count)];
-      guard--;
-    } while (pick == s_lastShown && guard > 0);
-  } else if (s_mode != Mode::Shuffle) {
+  uint32_t nextSeenMask = s_seenMask;
+  if (s_mode == Mode::Shuffle) {
+    uint32_t populatedMask = 0u;
+    for (int i = 0; i < count; i++) {
+      populatedMask |= (1u << static_cast<unsigned>(slots[i]));
+    }
+    const ShufflePick sp = pickShuffleSlot(populatedMask, s_seenMask, s_lastShown, esp_random());
+    if (sp.pick < 0) return false;
+    pick = sp.pick;
+    nextSeenMask = sp.nextSeenMask;
+  } else {
     // Cycle: walk the populated set in order, persisted across deep sleeps
     // via the cycle-idx pref so the next wake picks up where we left off.
     int idx = s_cycleIdx;
@@ -168,6 +182,10 @@ bool drawNext() {
 
   s_lastShown = pick;
   prefs.putInt(kKeyLastShown, pick);
+  if (s_mode == Mode::Shuffle) {
+    s_seenMask = nextSeenMask;
+    prefs.putUInt(kKeySeenMask, s_seenMask);
+  }
 
   gfx.fillScreen(1);
   gfx.drawXBitmap(0, 0, buf, SCREEN_W, SCREEN_H, 0);

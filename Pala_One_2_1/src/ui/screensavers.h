@@ -17,7 +17,8 @@
 //  Mode (NVS key `cfg_ss_mode`):
 //    Single   draw /sleep.bin if present; otherwise yield to the built-in icon
 //    Cycle    advance through populated slots in order, persisted across sleeps
-//    Shuffle  pick a random populated slot, avoiding immediate repeats
+//    Shuffle  random round-robin (shuffle bag) through all populated slots
+//             without repeating until every slot has been shown
 //
 //  Sleep.cpp's drawSleepScreen() calls drawNext() first. If that returns
 //  false (no slots populated or mode is Single), Sleep.cpp falls back to
