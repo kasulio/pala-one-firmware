@@ -187,6 +187,8 @@ mark{background:var(--ink);color:var(--bg);padding:0 3px}
 .slots{display:grid;gap:var(--s3);grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
 .slot{border:var(--bw) solid var(--rule);padding:var(--s2);background:var(--bg)}
 .slot img,.slot .empty{display:block;width:100%;aspect-ratio:250/122;image-rendering:pixelated;border:1px solid var(--rule);background:#f7f4ed}
+.slot img{cursor:pointer}
+.slot img:hover{outline:2px solid var(--ink);outline-offset:1px}
 .slot .empty{display:grid;place-items:center;color:var(--muted);font:var(--fs-s) var(--mono);background:var(--wash)}
 
 /* Settings */

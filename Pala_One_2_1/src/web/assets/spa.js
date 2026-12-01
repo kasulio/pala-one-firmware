@@ -45,7 +45,9 @@
       'ss.bayer': 'Bayer %1 (ordered)', 'ss.halftone': 'Halftone dots', 'ss.serpentine': 'Serpentine scan (fewer streaks)', 'ss.dest': 'Save to', 'ss.auto': 'Next free slot', 'ss.single': 'Single image',
       'ss.slot': 'Slot %1', 'ss.upload': 'Send to device', 'ss.sent': 'Screensaver saved', 'ss.noImage': 'Choose an image first', 'ss.mode': 'Rotation', 'ss.modeSingle': 'Single image',
       'ss.modeCycle': 'Cycle through slots', 'ss.modeShuffle': 'Shuffle slots', 'ss.slots': 'Slots', 'ss.empty': 'empty', 'ss.use': 'Use as single', 'ss.noSingle': 'No single image yet.',
-      'ss.hint': 'Drag to move, scroll or pinch to zoom. 250 × 122 pixels, black and white.', 'ss.full': 'All slots are full',
+      'ss.hint': 'Drag to move, scroll or pinch to zoom. 250 × 122 pixels, 1-bit B&W or 4-level grayscale.', 'ss.full': 'All slots are full',
+      'ss.depth': 'Shades', 'ss.depthBw': 'Black & white (1-bit)', 'ss.depthGray4': '4-level grayscale (2-bit)',
+      'ss.preview': 'Preview on device', 'ss.previewed': 'Shown on device', 'ss.previewTip': 'Click image to preview on device',
       'set.cat.reading': 'Reading', 'set.cat.device': 'Device', 'set.cat.controls': 'Controls', 'set.cat.wifi': 'Wi-Fi', 'set.cat.system': 'System',
       'set.language': 'Device language', 'set.device': 'Device', 'set.header': 'Library header title', 'set.headerHint': 'Empty restores “%1”.', 'set.flip': 'Flip the screen (rotate 180°)',
       'set.icons': 'Status icons', 'set.sleepIcon': 'Show the sleep-timer icon', 'set.battery': 'Show battery indicators', 'set.menu': 'Library menu', 'set.menuHint': 'Order of the system entries under your books. Hidden entries stay reachable from Settings on the device.',
@@ -104,7 +106,9 @@
       'ss.bayer': 'Bayer %1 (geordnet)', 'ss.halftone': 'Halbton-Punkte', 'ss.serpentine': 'Schlangenlinien-Abtastung (weniger Streifen)', 'ss.dest': 'Speichern in', 'ss.auto': 'Nächster freier Platz', 'ss.single': 'Einzelbild',
       'ss.slot': 'Platz %1', 'ss.upload': 'An Gerät senden', 'ss.sent': 'Bildschirmschoner gespeichert', 'ss.noImage': 'Zuerst ein Bild wählen', 'ss.mode': 'Wechsel', 'ss.modeSingle': 'Einzelbild',
       'ss.modeCycle': 'Plätze der Reihe nach', 'ss.modeShuffle': 'Plätze zufällig', 'ss.slots': 'Plätze', 'ss.empty': 'leer', 'ss.use': 'Als Einzelbild', 'ss.noSingle': 'Noch kein Einzelbild.',
-      'ss.hint': 'Ziehen zum Verschieben, scrollen oder zoomen per Geste. 250 × 122 Pixel, schwarz-weiß.', 'ss.full': 'Alle Plätze sind belegt',
+      'ss.hint': 'Ziehen zum Verschieben, scrollen oder zoomen per Geste. 250 × 122 Pixel, Schwarz-Weiß oder 4 Graustufen.', 'ss.full': 'Alle Plätze sind belegt',
+      'ss.depth': 'Graustufen', 'ss.depthBw': 'Schwarz-Weiß (1-Bit)', 'ss.depthGray4': '4 Graustufen (2-Bit)',
+      'ss.preview': 'Auf Gerät zeigen', 'ss.previewed': 'Auf Gerät angezeigt', 'ss.previewTip': 'Bild anklicken für Vorschau auf dem Gerät',
       'set.cat.reading': 'Lesen', 'set.cat.device': 'Gerät', 'set.cat.controls': 'Tasten', 'set.cat.wifi': 'WLAN', 'set.cat.system': 'System',
       'set.language': 'Gerätesprache', 'set.device': 'Gerät', 'set.header': 'Titel der Bibliothek', 'set.headerHint': 'Leer stellt „%1“ wieder her.', 'set.flip': 'Bildschirm drehen (180°)',
       'set.icons': 'Statussymbole', 'set.sleepIcon': 'Symbol für den Schlaf-Timer zeigen', 'set.battery': 'Akkuanzeige zeigen', 'set.menu': 'Bibliotheksmenü', 'set.menuHint': 'Reihenfolge der Systemeinträge unter den Büchern. Ausgeblendete bleiben über die Einstellungen am Gerät erreichbar.',
@@ -1184,8 +1188,9 @@
   }
 
   // ---- Screensavers --------------------------------------------------------
-  var D = P.dither, ed = { pic: null, rotate: 0, zoom: 100, panX: 0, panY: 0, mode: 'fit', brightness: 0, contrast: 0, threshold: 128, method: store.get('ditherMethod', 'floyd'), serpentine: store.get('ditherSerpentine', true), invert: false, bits: null };
+  var D = P.dither, ed = { pic: null, rotate: 0, zoom: 100, panX: 0, panY: 0, mode: 'fit', brightness: 0, contrast: 0, threshold: 128, depth: store.get('ditherDepth', 'gray4'), method: store.get('ditherMethod', 'floyd'), serpentine: store.get('ditherSerpentine', true), invert: false, bits: null };
   if (D && D.METHODS.indexOf(ed.method) < 0) ed.method = 'floyd';
+  if (ed.depth !== 'bw' && ed.depth !== 'gray4') ed.depth = 'gray4';
   var thumbQueue = [], thumbActive = 0, thumbRunId = 0;
   function resetThumbs() {
     thumbRunId++;
@@ -1276,6 +1281,8 @@
     function group(label, opts) {
       return h('optgroup', { label: label }, opts.map(function (o) { return h('option', { value: o[0], selected: o[0] === ed.method, text: o[1] }); }));
     }
+    var depth = select([['gray4', t('ss.depthGray4')], ['bw', t('ss.depthBw')]], ed.depth);
+    depth.addEventListener('change', function () { ed.depth = depth.value; store.set('ditherDepth', ed.depth); render(); });
     var method = h('select', null,
       group(t('ss.diffusion'), [['floyd', t('ss.floyd')], ['atkinson', t('ss.atkinson')], ['jarvis', t('ss.jarvis')], ['stucki', t('ss.stucki')],
         ['burkes', t('ss.burkes')], ['sierra', t('ss.sierra')], ['sierraLite', t('ss.sierraLite')]]),
@@ -1316,8 +1323,18 @@
         wctx.imageSmoothingQuality = 'high'; wctx.drawImage(ed.pic, -p.w / 2, -p.h / 2, p.w, p.h); wctx.restore();
       }
       var levels = D.grey(wctx.getImageData(0, 0, D.W, D.H).data, ed);
-      ed.bits = D.dither(levels, ed.method, ed.threshold, ed.invert, ed.serpentine);
-      var img = ctx.createImageData(D.W, D.H); img.data.set(D.toRgba(ed.bits)); ctx.putImageData(img, 0, 0);
+      var img = ctx.createImageData(D.W, D.H);
+      if (ed.depth === 'gray4') {
+        ed.bits = D.ditherGray4(levels, ed.method, ed.threshold, ed.invert, ed.serpentine);
+        img.data.set(D.toRgbaGray4(ed.bits));
+      } else {
+        ed.bits = D.dither(levels, ed.method, ed.threshold, ed.invert, ed.serpentine);
+        img.data.set(D.toRgba(ed.bits));
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    function packCurrent() {
+      return ed.depth === 'gray4' ? D.packGray4(ed.bits) : D.pack(ed.bits);
     }
     function reset() { ed.zoom = 100; ed.panX = 0; ed.panY = 0; sync(); render(); }
     var dropHint = h('button', { type: 'button', className: 'eink-drop', text: t('ss.drop'), on: { click: function () { file.click(); } } });
@@ -1328,8 +1345,16 @@
       dropHint.hidden = true;
       if (/\.bin$/i.test(f.name)) {
         f.arrayBuffer().then(function (buf) {
-          var bits = D.unpack(new Uint8Array(buf)), c = h('canvas', { width: D.W, height: D.H }), cc = c.getContext('2d'), im = cc.createImageData(D.W, D.H);
-          im.data.set(D.toRgba(bits, [0, 0, 0], [255, 255, 255])); cc.putImageData(im, 0, 0);
+          var bytes = new Uint8Array(buf), isGray4 = bytes.length === D.GRAY_BYTES;
+          var c = h('canvas', { width: D.W, height: D.H }), cc = c.getContext('2d'), im = cc.createImageData(D.W, D.H);
+          if (isGray4) {
+            im.data.set(D.toRgbaGray4(D.unpackGray4(bytes), [[0, 0, 0], [80, 80, 80], [170, 170, 170], [255, 255, 255]]));
+            ed.depth = 'gray4'; depth.value = 'gray4';
+          } else {
+            im.data.set(D.toRgba(D.unpack(bytes), [0, 0, 0], [255, 255, 255]));
+            ed.depth = 'bw'; depth.value = 'bw';
+          }
+          cc.putImageData(im, 0, 0);
           ed.pic = c; ed.rotate = 0; ed.method = 'threshold'; method.value = 'threshold'; syncSerpentine(); reset();
         }).catch(function (e) { toast(errorText(e), true); });
         return;
@@ -1357,11 +1382,19 @@
     function end(e) { delete pointers[e.pointerId]; drag = null; }
     preview.addEventListener('pointerup', end); preview.addEventListener('pointercancel', end);
     preview.addEventListener('wheel', function (e) { if (!ed.pic) return; e.preventDefault(); ed.zoom = Math.max(10, Math.min(400, ed.zoom - Math.sign(e.deltaY) * 5)); sync(); render(); }, { passive: false });
+    var previewDev = h('button', { type: 'button', className: 'ghost', text: t('ss.preview'), on: { click: function () {
+      if (!ed.pic) { toast(t('ss.noImage'), true); return; }
+      previewDev.disabled = true;
+      postFile('/api/screensavers/preview-upload', 'preview.bin', packCurrent()).then(function () {
+        toast(t('ss.previewed'));
+      }, function (e) { toast(errorText(e), true); })
+        .then(function () { previewDev.disabled = false; });
+    } } });
     var send = h('button', { type: 'button', text: t('ss.upload'), on: { click: function () {
       if (!ed.pic) { toast(t('ss.noImage'), true); return; }
       var target = dest.value, url = '/api/screensavers/upload' + (target === 'single' ? '?single=1' : target === 'auto' ? '' : '?slot=' + target);
       send.disabled = true;
-      postFile(url, 'screensaver.bin', D.pack(ed.bits)).then(function (text) {
+      postFile(url, 'screensaver.bin', packCurrent()).then(function (text) {
         toast(t('ss.sent'));
         var res = {};
         try { res = JSON.parse(text); } catch (e) { /* plain fallback */ }
@@ -1383,13 +1416,17 @@
               h('button', { type: 'button', className: 'ghost small', text: t('ss.rotate'), on: { click: function () { ed.rotate = (ed.rotate + 90) % 360; render(); } } }),
               h('button', { type: 'button', className: 'ghost small', text: t('ss.reset'), on: { click: reset } }))),
           h('div', { className: 'ss-controls' },
-            h('fieldset', null, h('legend', { text: t('ss.tone') }), field(t('ss.method'), method), serpentine, ctrlTh, ctrlBr, ctrlCo, invert),
+            h('fieldset', null, h('legend', { text: t('ss.tone') }), field(t('ss.depth'), depth), field(t('ss.method'), method), serpentine, ctrlTh, ctrlBr, ctrlCo, invert),
             h('details', { className: 'ss-position' }, h('summary', { text: t('ss.position') }), ctrlZoom, ctrlPanX, ctrlPanY))),
-        h('div', { className: 'ss-send' }, h('div', { className: 'grow' }, field(t('ss.dest'), dest)), send));
+        h('div', { className: 'ss-send' }, h('div', { className: 'grow' }, field(t('ss.dest'), dest)), h('div', { className: 'row' }, previewDev, send)));
     el.addEventListener('dragover', function (e) { e.preventDefault(); el.classList.add('over'); });
     el.addEventListener('dragleave', function (e) { if (!el.contains(e.relatedTarget)) el.classList.remove('over'); });
     el.addEventListener('drop', function (e) { e.preventDefault(); el.classList.remove('over'); loadFile(e.dataTransfer.files[0]); });
     return { updateDest: updateDest, el: el };
+  }
+
+  function previewOnDevice(payload) {
+    act(api('/api/screensavers/preview', payload), t('ss.previewed')).then(function () {}, function () {});
   }
 
   function modeCard(ss, onUpdated) {
@@ -1399,9 +1436,16 @@
         S.screensavers = nextSs;
       }, function () {});
     });
+    var singleThumb = ss.single ? thumbImg('/screensavers/thumb?single=1&v=' + verFor('single'), t('ss.single'), false) : null;
+    if (singleThumb) {
+      singleThumb.title = t('ss.previewTip');
+      singleThumb.addEventListener('click', function () { previewOnDevice({ single: true }); });
+    }
     var single = ss.single
-      ? h('div', { className: 'slot', style: 'max-width:260px' }, thumbImg('/screensavers/thumb?single=1&v=' + verFor('single'), t('ss.single'), false),
-          h('div', { className: 'row', style: 'margin-top:6px' }, h('a', { className: 'btn ghost small', href: '/screensavers/download?single=1', text: 'BIN' }),
+      ? h('div', { className: 'slot', style: 'max-width:260px' }, singleThumb,
+          h('div', { className: 'row', style: 'margin-top:6px' },
+            h('button', { type: 'button', className: 'ghost small', text: t('ss.preview'), on: { click: function () { previewOnDevice({ single: true }); } } }),
+            h('a', { className: 'btn ghost small', href: '/screensavers/download?single=1', text: 'BIN' }),
             h('button', { type: 'button', className: 'danger small', text: t('delete'), on: { click: function () {
               if (!confirm(t('confirm.delete', t('ss.single')))) return;
               act(api('/api/screensavers/delete', { single: true }), t('book.deleted')).then(function (nextSs) {
@@ -1415,9 +1459,13 @@
   function slotsCard(ss, onUpdated) {
     return card(t('ss.slots'), h('span', { className: 'meta', text: ss.slots.filter(function (s) { return s.populated; }).length + ' / ' + ss.maxSlots }),
       h('div', { className: 'slots' }, ss.slots.map(function (s) {
+        var img = s.populated ? thumbImg('/screensavers/thumb?slot=' + s.slot + '&v=' + verFor('slot:' + s.slot), t('ss.slot', s.slot), true) : null;
+        if (img) {
+          img.title = t('ss.previewTip');
+          img.addEventListener('click', function () { previewOnDevice({ slot: s.slot }); });
+        }
         return h('div', { className: 'slot' }, h('div', { className: 'meta', text: t('ss.slot', s.slot) }),
-          s.populated ? thumbImg('/screensavers/thumb?slot=' + s.slot + '&v=' + verFor('slot:' + s.slot), t('ss.slot', s.slot), true)
-                      : h('div', { className: 'empty', text: t('ss.empty') }),
+          img || h('div', { className: 'empty', text: t('ss.empty') }),
           s.populated ? h('div', { className: 'row', style: 'margin-top:6px' },
             h('button', { type: 'button', className: 'ghost small', text: t('ss.use'), on: { click: function () {
               act(api('/api/screensavers/select', { slot: s.slot }), t('saved')).then(function (nextSs) {

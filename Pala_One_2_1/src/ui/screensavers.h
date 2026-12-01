@@ -26,10 +26,22 @@
 // ============================================================================
 namespace Screensavers {
 
-constexpr int MAX_SLOTS         = 20;
-constexpr int SCREENSAVER_BYTES = 3904;   // 250 * 122 / 8, 1-bit packed
+constexpr int MAX_SLOTS              = 20;
+constexpr int SCREENSAVER_BYTES      = 3904;   // 250 * 122 / 8, 1-bit packed
+constexpr int SCREENSAVER_GRAY_BYTES = 7808;   // 2 x 3904, 2-bit (4-level) packed
+
+inline constexpr bool isValidSize(size_t sz) {
+  return sz == static_cast<size_t>(SCREENSAVER_BYTES) ||
+         sz == static_cast<size_t>(SCREENSAVER_GRAY_BYTES);
+}
 
 enum class Mode : uint8_t { Single = 0, Cycle = 1, Shuffle = 2 };
+
+enum class DrawResult : uint8_t {
+  None = 0,             // no screensaver available; draw fallback icon
+  RenderedToCanvas = 1, // 1-bit XBM drawn to gfx; caller flushes display.update()
+  RenderedDirect = 2,   // 4-gray already flushed directly to the panel
+};
 
 // Read persisted mode + rotation pointer + last-shown slot from NVS into
 // the module's internal state. Call once from setup() after `prefs.begin`.
@@ -39,17 +51,20 @@ void loadSettings();
 void  setMode(Mode m);
 Mode  currentMode();
 
-// Render the next screensaver image into the framebuffer (via gfx). The
-// caller must have already prepared the canvas / paged the e-ink.
-// Returns true if pixels were emitted; false means the caller should draw
-// its own fallback (typically the built-in icon).
-//
-// Mode::Single tries /sleep.bin; Cycle/Shuffle walk the rotation slots.
-bool drawNext();
+// Render the next screensaver image. For 1-bit images, emits pixels into the
+// prepared `gfx` framebuffer and returns RenderedToCanvas. For 4-gray images
+// on v1.2, renders directly to the e-ink (including the lock badge if requested)
+// and returns RenderedDirect.
+DrawResult drawNext(bool withLockBadge = false);
+
+// Live preview onto the e-ink display (used by the web UI during Upload mode).
+bool previewBuffer(const uint8_t* data, size_t len);
+bool previewSlot(int slot);
+bool previewSingle();
 
 // ---- Editor API: slot enumeration + R/W -------------------------------------
 
-// True if /screensavers/<slot>.bin exists with the expected size.
+// True if /screensavers/<slot>.bin exists with a valid size (1-bit or 4-gray).
 bool slotExists(int slot);
 
 // Number of slots currently populated (0..MAX_SLOTS).
@@ -58,9 +73,13 @@ int populatedCount();
 // Index of the first unpopulated slot in [0, MAX_SLOTS), or -1 if all full.
 int firstFreeSlot();
 
-// Read slot bytes into `out` (must be SCREENSAVER_BYTES). Returns true iff
-// the file existed and was the correct length.
-bool readSlot(int slot, uint8_t out[SCREENSAVER_BYTES]);
+// Read slot bytes into `out` (must hold at least SCREENSAVER_GRAY_BYTES).
+// Returns the number of bytes read (SCREENSAVER_BYTES or SCREENSAVER_GRAY_BYTES),
+// or 0 if the slot does not exist or has an invalid size.
+size_t readSlot(int slot, uint8_t out[SCREENSAVER_GRAY_BYTES]);
+
+// Read /sleep.bin into `out`. Returns SCREENSAVER_BYTES, SCREENSAVER_GRAY_BYTES, or 0.
+size_t readSingle(uint8_t out[SCREENSAVER_GRAY_BYTES]);
 
 // Promote a freshly-uploaded temp file to slot `slot`. The temp file is
 // expected to be exactly SCREENSAVER_BYTES; on success the rotation

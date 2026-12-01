@@ -4,7 +4,10 @@
 (function (G) {
   'use strict';
   var P = G.Pala || (G.Pala = {});
-  var W = 250, H = 122, ROW = 32, BYTES = ROW * H;
+  var W = 250, H = 122, ROW = 32, BYTES = ROW * H, GRAY_BYTES = BYTES * 2;
+  // Calibrated reflectance of the 4-level LUT (0=Black, 1=Dark, 2=Light, 3=White).
+  var GRAY4_PAL = [0, 80, 170, 255];
+  var GRAY4_RGB = [[27, 26, 23], [96, 100, 102], [168, 172, 174], [247, 244, 237]];
 
   // Luma of RGBA pixels composited on white, with brightness (-100..100)
   // and contrast (-100..100) applied around mid-grey.
@@ -109,6 +112,81 @@
     return out;
   }
 
+  // 4-level grayscale dither: returns Uint8Array(W*H) with values 0..3
+  // (0=black, 1=dark gray, 2=light gray, 3=white). `threshold` (1..254,
+  // default 128) acts as a midtone bias so the existing slider stays useful.
+  function ditherGray4(levels, method, threshold, invert, serpentine) {
+    var bias = (threshold == null ? 128 : threshold) - 128;
+    var out = new Uint8Array(W * H);
+    var kernel = DIFFUSE[method], matrix = ORDERED[method];
+    var work = kernel ? Float32Array.from(levels) : levels;
+    var n = matrix ? matrix.length : 0, cells = n * n;
+    for (var y = 0; y < H; y++) {
+      var reverse = kernel && serpentine && (y & 1);
+      for (var i = 0; i < W; i++) {
+        var x = reverse ? W - 1 - i : i, p = y * W + x;
+        var old = Math.max(0, Math.min(255, work[p] - bias));
+        var lvl;
+        if (matrix) {
+          var t = (matrix[y % n][x % n] + 0.5) / cells - 0.5;
+          lvl = Math.max(0, Math.min(3, Math.round((old / 255) * 3 + t * 0.85)));
+        } else {
+          var bi = 0, bd = 1e9;
+          for (var k = 0; k < 4; k++) {
+            var d = Math.abs(old - GRAY4_PAL[k]);
+            if (d < bd) { bd = d; bi = k; }
+          }
+          lvl = bi;
+        }
+        out[p] = invert ? (3 - lvl) : lvl;
+        if (!kernel) continue;
+        var err = (old - GRAY4_PAL[lvl]) / kernel.div;
+        for (var k2 = 0; k2 < kernel.taps.length; k2++) {
+          var tap = kernel.taps[k2], tx = x + (reverse ? -tap[0] : tap[0]), ty = y + tap[1];
+          if (tx >= 0 && tx < W && ty < H) work[ty * W + tx] += err * tap[2];
+        }
+      }
+    }
+    return out;
+  }
+
+  function packGray4(levels) {
+    var out = new Uint8Array(GRAY_BYTES);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var lvl = levels[y * W + x] & 3;
+        var idx = y * ROW + (x >> 3), bit = 1 << (x & 7);
+        if (lvl >= 2) out[idx] |= bit;
+        if (lvl & 1) out[BYTES + idx] |= bit;
+      }
+    }
+    return out;
+  }
+
+  function unpackGray4(bytes) {
+    if (bytes.length !== GRAY_BYTES) throw new RangeError('4-gray screensaver must be ' + GRAY_BYTES + ' bytes');
+    var levels = new Uint8Array(W * H);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var idx = y * ROW + (x >> 3), shift = x & 7;
+        var msb = (bytes[idx] >> shift) & 1;
+        var lsb = (bytes[BYTES + idx] >> shift) & 1;
+        levels[y * W + x] = (msb << 1) | lsb;
+      }
+    }
+    return levels;
+  }
+
+  function toRgbaGray4(levels, palette) {
+    palette = palette || GRAY4_RGB;
+    var out = new Uint8ClampedArray(W * H * 4);
+    for (var p = 0; p < levels.length; p++) {
+      var c = palette[levels[p] & 3];
+      out[p * 4] = c[0]; out[p * 4 + 1] = c[1]; out[p * 4 + 2] = c[2]; out[p * 4 + 3] = 255;
+    }
+    return out;
+  }
+
   // Placement of a source image on the 250x122 canvas: 'fit' letterboxes,
   // 'fill' crops. zoom is a percentage; pan is in screen pixels; rotation
   // is a multiple of 90 degrees.
@@ -124,5 +202,10 @@
     };
   }
 
-  P.dither = { W: W, H: H, ROW: ROW, BYTES: BYTES, METHODS: METHODS, grey: grey, dither: dither, pack: pack, unpack: unpack, toRgba: toRgba, place: place };
+  P.dither = {
+    W: W, H: H, ROW: ROW, BYTES: BYTES, GRAY_BYTES: GRAY_BYTES, METHODS: METHODS,
+    grey: grey, dither: dither, pack: pack, unpack: unpack, toRgba: toRgba,
+    ditherGray4: ditherGray4, packGray4: packGray4, unpackGray4: unpackGray4, toRgbaGray4: toRgbaGray4,
+    place: place
+  };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

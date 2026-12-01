@@ -30,7 +30,16 @@ struct SlotUpload {
   String error;
 };
 
+struct PreviewUpload {
+  uint8_t buf[Screensavers::SCREENSAVER_GRAY_BYTES];
+  size_t len = 0;
+  bool overflow = false;
+  bool ok = false;
+  String error;
+};
+
 SlotUpload s_up;
+PreviewUpload s_preview;
 
 } // namespace
 
@@ -38,6 +47,10 @@ void resetScreensaverUpload() {
   if (s_up.tmpFile)
     s_up.tmpFile.close();
   s_up = SlotUpload{};
+  s_preview.len = 0;
+  s_preview.overflow = false;
+  s_preview.ok = false;
+  s_preview.error = "";
 }
 
 // Reverse the bit order of one byte. The XBM/XBitmap format is LSB-first;
@@ -52,28 +65,90 @@ static uint8_t reverseBits8(uint8_t b) {
 
 // ============================================================================
 //  GET /screensavers/thumb — render the requested image as a 250x122 BMP.
-//  Used by the slot grid + the "current single image" preview.
+//  1-bit (3904 B) serves a 1-bit BMP; 4-gray (7808 B) serves a 4-bit BMP with
+//  a 4-shade e-ink palette.
 // ============================================================================
 static void handleSleepThumb() {
   markWebActivity();
-  uint8_t buf[Screensavers::SCREENSAVER_BYTES];
-  bool gotBytes = false;
+  static uint8_t buf[Screensavers::SCREENSAVER_GRAY_BYTES];
+  size_t len = 0;
 
   if (server.hasArg("single")) {
-    File f = FS.open("/sleep.bin", "r");
-    if (f && f.size() >= (size_t)Screensavers::SCREENSAVER_BYTES) {
-      gotBytes =
-          (f.read(buf, Screensavers::SCREENSAVER_BYTES) == (size_t)Screensavers::SCREENSAVER_BYTES);
-    }
-    if (f)
-      f.close();
+    len = Screensavers::readSingle(buf);
   } else if (server.hasArg("slot")) {
     int slot = server.arg("slot").toInt();
-    gotBytes = Screensavers::readSlot(slot, buf);
+    len = Screensavers::readSlot(slot, buf);
   }
 
-  if (!gotBytes) {
+  if (len == 0) {
     server.send(404, "text/plain; charset=utf-8", D_WEB_SS_ERR_THUMB_NOT_FOUND);
+    return;
+  }
+
+  server.sendHeader("Cache-Control",
+                    server.hasArg("v") ? "public, max-age=3600" : "no-cache");
+  if (server.hasArg("download"))
+    server.sendHeader("Content-Disposition", "attachment; filename=\"screensaver.bmp\"");
+
+  if (len == static_cast<size_t>(Screensavers::SCREENSAVER_GRAY_BYTES)) {
+    // 4-bit BMP: 14-byte file header + 40-byte info header + 16-byte palette (4 colors).
+    // Row stride: ceil(250 / 2) = 125 bytes, padded to 4-byte boundary -> 128 bytes/row.
+    const int rowBytes = 128;
+    const int bmpHdr = 14 + 40 + 16;
+    const int imgBytes = rowBytes * SCREEN_H;
+    const int total = bmpHdr + imgBytes;
+
+    uint8_t hdr[bmpHdr] = {
+        0x42, 0x4D,
+        (uint8_t)(total & 0xFF), (uint8_t)((total >> 8) & 0xFF),
+        (uint8_t)((total >> 16) & 0xFF), (uint8_t)((total >> 24) & 0xFF),
+        0, 0, 0, 0,
+        (uint8_t)(bmpHdr & 0xFF), (uint8_t)((bmpHdr >> 8) & 0xFF),
+        (uint8_t)((bmpHdr >> 16) & 0xFF), (uint8_t)((bmpHdr >> 24) & 0xFF),
+        40, 0, 0, 0,
+        (uint8_t)(SCREEN_W & 0xFF), (uint8_t)((SCREEN_W >> 8) & 0xFF), 0, 0,
+        (uint8_t)(SCREEN_H & 0xFF), (uint8_t)((SCREEN_H >> 8) & 0xFF), 0, 0,
+        1, 0,
+        4, 0,
+        0, 0, 0, 0,
+        (uint8_t)(imgBytes & 0xFF), (uint8_t)((imgBytes >> 8) & 0xFF),
+        (uint8_t)((imgBytes >> 16) & 0xFF), (uint8_t)((imgBytes >> 24) & 0xFF),
+        0x13, 0x0B, 0, 0,
+        0x13, 0x0B, 0, 0,
+        4, 0, 0, 0,
+        0, 0, 0, 0,
+        // Palette (B, G, R, 0): 0=Black, 1=Dark Gray, 2=Light Gray, 3=White
+        23, 26, 27, 0,
+        102, 100, 96, 0,
+        174, 172, 168, 0,
+        237, 244, 247, 0,
+    };
+
+    server.setContentLength(total);
+    server.send(200, "image/bmp", "");
+    WiFiClient client = server.client();
+    client.write(hdr, sizeof(hdr));
+
+    const uint8_t *planeMsb = buf;
+    const uint8_t *planeLsb = buf + Screensavers::SCREENSAVER_BYTES;
+    uint8_t rowOut[rowBytes];
+    for (int y = SCREEN_H - 1; y >= 0; --y) {
+      memset(rowOut, 0, sizeof(rowOut));
+      const int srcRow = y * 32;
+      for (int x = 0; x < SCREEN_W; x += 2) {
+        const int b0 = srcRow + (x >> 3);
+        const uint8_t m0 = static_cast<uint8_t>(1u << (x & 7));
+        const uint8_t p0 = static_cast<uint8_t>(((planeMsb[b0] & m0) ? 2u : 0u) |
+                                                ((planeLsb[b0] & m0) ? 1u : 0u));
+        const int x1 = x + 1;
+        const int b1 = srcRow + (x1 >> 3);
+        const uint8_t m1 = static_cast<uint8_t>(1u << (x1 & 7));
+        const uint8_t p1 = static_cast<uint8_t>(((planeMsb[b1] & m1) ? 2u : 0u) |
+                                                ((planeLsb[b1] & m1) ? 1u : 0u));
+        rowOut[x >> 1] = static_cast<uint8_t>((p0 << 4) | p1);
+      }
+      client.write(rowOut, sizeof(rowOut));
+    }
     return;
   }
 
@@ -168,10 +243,6 @@ static void handleSleepThumb() {
     }
   }
 
-  server.sendHeader("Cache-Control",
-                    server.hasArg("v") ? "public, max-age=3600" : "no-cache");
-  if (server.hasArg("download"))
-    server.sendHeader("Content-Disposition", "attachment; filename=\"screensaver.bmp\"");
   server.setContentLength(total);
   server.send(200, "image/bmp", "");
   WiFiClient client = server.client();
@@ -180,41 +251,35 @@ static void handleSleepThumb() {
 }
 
 // ============================================================================
-//  GET /screensavers/download — serve raw 3904-byte .bin for sharing.
+//  GET /screensavers/download — serve raw 3904B (1-bit) or 7808B (4-gray) .bin.
 // ============================================================================
 static void handleSleepDownload() {
   markWebActivity();
-  uint8_t buf[Screensavers::SCREENSAVER_BYTES];
-  bool gotBytes = false;
+  static uint8_t buf[Screensavers::SCREENSAVER_GRAY_BYTES];
+  size_t len = 0;
   String filename = "screensaver.bin";
 
   if (server.hasArg("single")) {
-    File f = FS.open("/sleep.bin", "r");
-    if (f && f.size() >= (size_t)Screensavers::SCREENSAVER_BYTES) {
-      gotBytes =
-          (f.read(buf, Screensavers::SCREENSAVER_BYTES) == (size_t)Screensavers::SCREENSAVER_BYTES);
-    }
-    if (f)
-      f.close();
+    len = Screensavers::readSingle(buf);
     filename = "sleep.bin";
   } else if (server.hasArg("slot")) {
     int slot = server.arg("slot").toInt();
     if (slot >= 0 && slot < Screensavers::MAX_SLOTS) {
-      gotBytes = Screensavers::readSlot(slot, buf);
+      len = Screensavers::readSlot(slot, buf);
       filename = "screensaver-slot-" + String(slot) + ".bin";
     }
   }
 
-  if (!gotBytes) {
+  if (len == 0) {
     server.send(404, "text/plain; charset=utf-8", D_WEB_SS_ERR_NOT_FOUND);
     return;
   }
 
-  server.setContentLength(Screensavers::SCREENSAVER_BYTES);
+  server.setContentLength(len);
   server.sendHeader("Content-Disposition", String("attachment; filename=\"") + filename + "\"");
   server.send(200, "application/octet-stream", "");
   WiFiClient client = server.client();
-  client.write(buf, Screensavers::SCREENSAVER_BYTES);
+  client.write(buf, len);
 }
 
 // ============================================================================
@@ -279,7 +344,7 @@ static void handleScreensaverUploadStream() {
     if (f)
       f.close();
 
-    if (sz != (size_t)Screensavers::SCREENSAVER_BYTES) {
+    if (!Screensavers::isValidSize(sz)) {
       if (FS.exists(s_up.tmpPath))
         FS.remove(s_up.tmpPath);
       if (sz == 0) {
@@ -364,14 +429,15 @@ static void handleApiUploadDone() {
 
 // Copies a slot over the single image so Single mode shows it.
 static bool copySlotToSingle(int slot) {
-  uint8_t buf[Screensavers::SCREENSAVER_BYTES];
-  if (!Screensavers::readSlot(slot, buf))
+  static uint8_t buf[Screensavers::SCREENSAVER_GRAY_BYTES];
+  const size_t len = Screensavers::readSlot(slot, buf);
+  if (len == 0)
     return false;
   const char *tmp = "/sleep.bin.tmp";
   File f = FS.open(tmp, "w");
   if (!f)
     return false;
-  const bool wrote = f.write(buf, sizeof(buf)) == sizeof(buf);
+  const bool wrote = f.write(buf, len) == len;
   f.close();
   if (!wrote) {
     FS.remove(tmp);
@@ -380,6 +446,87 @@ static bool copySlotToSingle(int slot) {
   if (FS.exists("/sleep.bin"))
     FS.remove("/sleep.bin");
   return FS.rename(tmp, "/sleep.bin");
+}
+
+// ============================================================================
+//  POST /api/screensavers/preview — show an existing slot or /sleep.bin on
+//  the device display right now (while staying in Upload mode).
+// ============================================================================
+static void handleApiPreview() {
+  markWebActivity();
+  JsonDocument body;
+  if (!readJsonBody(body))
+    return;
+
+  bool ok = false;
+  if (body["single"].is<bool>() && body["single"].as<bool>()) {
+    ok = Screensavers::previewSingle();
+  } else if (body["slot"].is<int>()) {
+    ok = Screensavers::previewSlot(body["slot"].as<int>());
+  } else {
+    sendJsonError(400, D_WEB_SS_ERR_NOT_FOUND, "missing_slot");
+    return;
+  }
+
+  if (!ok) {
+    sendJsonError(404, D_WEB_SS_ERR_NOT_FOUND);
+    return;
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
+}
+
+// ============================================================================
+//  POST /api/screensavers/preview-upload — stream a raw 3904B (1-bit) or
+//  7808B (4-gray) bitmap from the editor directly to RAM and show it on the
+//  device without writing to flash.
+// ============================================================================
+static void handlePreviewUploadStream() {
+  markWebActivity();
+  const HTTPUpload &up = server.upload();
+
+  if (up.status == UPLOAD_FILE_START) {
+    s_preview.len = 0;
+    s_preview.overflow = false;
+    s_preview.ok = false;
+    s_preview.error = "";
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (s_preview.overflow)
+      return;
+    if (s_preview.len + up.currentSize > sizeof(s_preview.buf)) {
+      s_preview.overflow = true;
+      s_preview.error = D_WEB_SS_ERR_IMAGE_TOO_LARGE;
+      return;
+    }
+    memcpy(s_preview.buf + s_preview.len, up.buf, up.currentSize);
+    s_preview.len += up.currentSize;
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (s_preview.overflow) {
+      s_preview.ok = false;
+    } else if (!Screensavers::isValidSize(s_preview.len)) {
+      s_preview.ok = false;
+      s_preview.error = D_WEB_SS_ERR_CHOOSE_IMAGE;
+    } else {
+      s_preview.ok = Screensavers::previewBuffer(s_preview.buf, s_preview.len);
+      if (!s_preview.ok)
+        s_preview.error = D_WEB_SS_ERR_UPLOAD_FAILED;
+    }
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    s_preview.len = 0;
+    s_preview.ok = false;
+    s_preview.error = D_WEB_ERR_UPLOAD_ABORTED;
+  }
+}
+
+static void handleApiPreviewUploadDone() {
+  if (!s_preview.ok) {
+    sendJsonError(400, s_preview.error.length() ? s_preview.error : String(D_WEB_SS_ERR_UPLOAD_FAILED));
+    return;
+  }
+  JsonDocument doc;
+  doc["ok"] = true;
+  sendJson(200, doc);
 }
 
 static void handleApiSelect() {
@@ -438,6 +585,9 @@ void registerScreensaverRoutes() {
   server.on("/api/screensavers", HTTP_GET, handleApiList);
   server.on("/api/screensavers/upload", HTTP_POST, handleApiUploadDone,
             handleScreensaverUploadStream);
+  server.on("/api/screensavers/preview", HTTP_POST, handleApiPreview);
+  server.on("/api/screensavers/preview-upload", HTTP_POST, handleApiPreviewUploadDone,
+            handlePreviewUploadStream);
   server.on("/api/screensavers/select", HTTP_POST, handleApiSelect);
   server.on("/api/screensavers/delete", HTTP_POST, handleApiDelete);
 }

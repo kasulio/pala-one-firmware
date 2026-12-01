@@ -6,6 +6,8 @@
 //   GET  /screensavers/download     (?slot=N or ?single=1 — raw 3904B .bin)
 //   GET  /api/screensavers
 //   POST /api/screensavers/upload   (?slot=N or ?single=1)
+//   POST /api/screensavers/preview  (JSON {slot} or {single:true})
+//   POST /api/screensavers/preview-upload (multipart raw 3904B/7808B)
 //   POST /api/screensavers/select
 //   POST /api/screensavers/delete
 void registerScreensaverRoutes();

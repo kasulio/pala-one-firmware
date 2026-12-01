@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "src/pure/grayscale_pack.h"
+
 U8G2_FOR_ADAFRUIT_GFX u8g2;
 HeltecGFXAdapter gfx(display);
 
@@ -94,6 +96,85 @@ void PalaEInkDisplay::PanelAccess::sendBlankImageData() {
 #if defined(DISPLAY_V1_1)
   while (digitalRead(pin_busy) == LOW)
     yield();
+#endif
+}
+
+void PalaEInkDisplay::drawGray4(const uint8_t *ramNew, const uint8_t *ramOld) {
+#if !defined(DISPLAY_V1_1)
+  const bool prevDark = darkBorder_;
+  panel_.invalidateModeState();
+  setDarkBorder(false);
+  fastmodeOff();
+  clear();
+
+  panel_.writeDualRam(ramNew, ramOld, Grayscale4::kPanelRamBytes);
+
+  const uint8_t border = 0x80u;
+  panel_.rawCommand(0x3C, &border, 1);
+
+  uint8_t lut[Grayscale4::kLutBytes];
+  Grayscale4::fillTunedLut(lut);
+  panel_.rawCommand(0x32, lut, sizeof(lut));
+
+  const uint8_t mode = 0xC7u;
+  panel_.rawCommand(0x22, &mode, 1);
+  panel_.rawCommand(0x20, nullptr, 0);
+  panel_.rawWait(5000);
+
+  panel_.invalidateModeState();
+  setDarkBorder(prevDark);
+#else
+  (void)ramNew;
+  (void)ramOld;
+#endif
+}
+
+void PalaEInkDisplay::PanelAccess::rawCommand(uint8_t cmd, const uint8_t *data, size_t len) {
+  begin();
+  sendCommand(cmd);
+  for (size_t i = 0; i < len; ++i) {
+    sendData(data[i]);
+  }
+}
+
+bool PalaEInkDisplay::PanelAccess::rawWait(uint32_t timeoutMs) {
+  const uint32_t start = millis();
+  while (rawBusy()) {
+    if (static_cast<uint32_t>(millis() - start) >= timeoutMs) {
+      return false;
+    }
+    yield();
+  }
+  return true;
+}
+
+void PalaEInkDisplay::PanelAccess::writeDualRam(const uint8_t *ramNew, const uint8_t *ramOld,
+                                                uint16_t len) {
+  begin();
+#if !defined(DISPLAY_V1_1)
+  // Full panel RAM window: 128px (16 bytes) x 250 lines = 4000 bytes.
+  sendCommand(0x11);
+  sendData(0x03);
+  sendCommand(0x44);
+  sendData(0x00);
+  sendData(0x0F);
+  sendCommand(0x45);
+  sendData(0x00);
+  sendData(0xF9);
+  sendCommand(0x4E);
+  sendData(0x00);
+  sendCommand(0x4F);
+  sendData(0x00);
+  sendBuffer(kNewRam, ramNew, len);
+
+  sendCommand(0x4E);
+  sendData(0x00);
+  sendCommand(0x4F);
+  sendData(0x00);
+  sendBuffer(kOldRam, ramOld, len);
+#else
+  sendBuffer(kNewRam, ramNew, len);
+  sendBuffer(kOldRam, ramOld, len);
 #endif
 }
 #endif  // !PALA_SIM

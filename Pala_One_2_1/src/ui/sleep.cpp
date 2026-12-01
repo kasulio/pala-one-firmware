@@ -110,12 +110,15 @@ static void drawSleepScreen() {
   display.fastmodeOff();
   beginPageCanvas();
 
-  if (!Screensavers::drawNext()) {
+  const Screensavers::DrawResult drawn = Screensavers::drawNext(Lock::isLocked());
+  if (drawn == Screensavers::DrawResult::None) {
     gfx.fillScreen(1);
     gfx.drawXBitmap(0, 0, pala_one_sleep_black_icon_v4_bits, SCREEN_W, SCREEN_H, 0);
   }
-  if (Lock::isLocked()) drawLockBadge();
-  display.update();
+  if (drawn != Screensavers::DrawResult::RenderedDirect) {
+    if (Lock::isLocked()) drawLockBadge();
+    display.update();
+  }
   display.setDarkBorder(ScreenSettings::darkModeEnabled());
 }
 

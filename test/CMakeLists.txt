@@ -53,6 +53,7 @@ set(TEST_SRC
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_creds.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wifi_status_util.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_screensaver_shuffle.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test_grayscale_pack.cpp
 )
 
 add_executable(host_tests ${SUT_SRC} ${TEST_SRC})

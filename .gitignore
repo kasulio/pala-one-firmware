@@ -40,3 +40,7 @@ Pala_One_2_1/*.ino [0-9]*.cpp
 sim/data/
 sim/frames/
 upload-screen.png
+
+# Local books and scratch assets under example_texts/
+example_texts/*
+!example_texts/Markdown Render Test.md

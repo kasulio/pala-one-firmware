@@ -82,4 +82,19 @@ const p90 = dither.place(122, 250, {mode: 'fit', rotate: 90, zoom: 100});
 assert.equal(Math.round(p90.w), 122);
 assert.equal(Math.round(p90.h), 250);
 
+// 4-level grayscale dither, pack/unpack round-trip, and RGBA conversion.
+assert.equal(dither.GRAY_BYTES, 7808);
+for (const method of dither.METHODS) {
+  assert(dither.ditherGray4(new Float32Array(dither.W * dither.H).fill(0), method, 128).every(v => v === 0), method + ' gray4 black');
+  assert(dither.ditherGray4(new Float32Array(dither.W * dither.H).fill(255), method, 128).every(v => v === 3), method + ' gray4 white');
+}
+const g4Levels = new Uint8Array(dither.W * dither.H);
+g4Levels[0] = 0; g4Levels[1] = 1; g4Levels[2] = 2; g4Levels[3] = 3;
+g4Levels[121 * dither.W + 249] = 2;
+const g4Packed = dither.packGray4(g4Levels);
+assert.equal(g4Packed.length, 7808);
+assert.deepEqual(dither.unpackGray4(g4Packed), g4Levels);
+assert.throws(() => dither.unpackGray4(new Uint8Array(3904)), RangeError);
+assert.equal(dither.toRgbaGray4(g4Levels).length, dither.W * dither.H * 4);
+
 console.log('test_spa_dither: passed');

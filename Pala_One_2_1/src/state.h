@@ -74,6 +74,14 @@ public:
     panel_.clear();
   }
 
+#if !defined(PALA_SIM)
+  // Render a 4-level grayscale frame (v1.2 SSD1680/SSD1682 dual-RAM + custom LUT).
+  // Clears to a DC-balanced white baseline via factory OTP first, then applies
+  // the tuned short-pulse waveform and invalidates cached mode state so the
+  // next normal UI refresh re-applies standard OTP settings cleanly.
+  void drawGray4(const uint8_t *ramNew, const uint8_t *ramOld);
+#endif
+
 private:
 #if !defined(PALA_SIM)
   class PanelAccess : public EInkDisplayBase {
@@ -82,6 +90,17 @@ private:
     bool isFullMode() const { return fastmode_state == Fastmode::OFF; }
 
     void fillMemory(uint16_t color);
+    void rawCommand(uint8_t cmd, const uint8_t *data, size_t len);
+    bool rawWait(uint32_t timeoutMs);
+    void writeDualRam(const uint8_t *ramNew, const uint8_t *ramOld, uint16_t len);
+    void invalidateModeState() { fastmode_state = Fastmode::NOT_SET; }
+    bool rawBusy() const {
+#if defined(DISPLAY_V1_1)
+      return digitalRead(pin_busy) == LOW;
+#else
+      return digitalRead(pin_busy) == HIGH;
+#endif
+    }
 
     void applyFullBorder(bool dark) {
 #if defined(DISPLAY_V1_1)

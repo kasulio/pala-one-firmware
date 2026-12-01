@@ -4,8 +4,11 @@
 
 #include "src/config.h"
 #include "src/hal/display.h"   // gfx
+#include "src/pure/grayscale_pack.h"
 #include "src/pure/screensaver_shuffle.h"
 #include "src/state.h"         // FS, prefs
+#include "src/ui/lock.h"
+#include "src/ui/screen_settings.h"
 
 namespace Screensavers {
 
@@ -40,7 +43,7 @@ bool slotExists(int slot) {
   if (slot < 0 || slot >= MAX_SLOTS) return false;
   File f = FS.open(slotPath(slot), "r");
   if (!f) return false;
-  bool ok = (f.size() == (size_t)SCREENSAVER_BYTES);
+  bool ok = isValidSize(f.size());
   f.close();
   return ok;
 }
@@ -56,14 +59,26 @@ int firstFreeSlot() {
   return -1;
 }
 
-bool readSlot(int slot, uint8_t out[SCREENSAVER_BYTES]) {
-  if (slot < 0 || slot >= MAX_SLOTS) return false;
-  File f = FS.open(slotPath(slot), "r");
-  if (!f) return false;
-  if (f.size() != (size_t)SCREENSAVER_BYTES) { f.close(); return false; }
-  size_t got = f.read(out, SCREENSAVER_BYTES);
+static size_t readImageFile(const String& path, uint8_t out[SCREENSAVER_GRAY_BYTES]) {
+  File f = FS.open(path, "r");
+  if (!f) return 0;
+  const size_t sz = f.size();
+  if (!isValidSize(sz)) {
+    f.close();
+    return 0;
+  }
+  const size_t got = f.read(out, sz);
   f.close();
-  return got == (size_t)SCREENSAVER_BYTES;
+  return got == sz ? sz : 0;
+}
+
+size_t readSlot(int slot, uint8_t out[SCREENSAVER_GRAY_BYTES]) {
+  if (slot < 0 || slot >= MAX_SLOTS) return 0;
+  return readImageFile(slotPath(slot), out);
+}
+
+size_t readSingle(uint8_t out[SCREENSAVER_GRAY_BYTES]) {
+  return readImageFile(String("/sleep.bin"), out);
 }
 
 // Build a compact array of populated slot indices in ascending order.
@@ -136,24 +151,69 @@ void deleteSlot(int slot) {
   prefs.putInt(kKeyLastShown, s_lastShown);
 }
 
-bool drawNext() {
+static DrawResult renderLoaded(const uint8_t* data, size_t len, bool withLockBadge) {
+#if !defined(DISPLAY_V1_1) && !defined(PALA_SIM)
+  if (len == static_cast<size_t>(SCREENSAVER_GRAY_BYTES)) {
+    static uint8_t ramNew[Grayscale4::kPanelRamBytes];
+    static uint8_t ramOld[Grayscale4::kPanelRamBytes];
+    const bool badge = withLockBadge && Lock::iconEnabled();
+    Grayscale4::packXbmPlanesToPanelRam(
+        data, data + SCREENSAVER_BYTES,
+        ScreenSettings::isScreenFlipped(), badge,
+        ramNew, ramOld);
+    display.drawGray4(ramNew, ramOld);
+    return DrawResult::RenderedDirect;
+  }
+#else
+  (void)len;
+  (void)withLockBadge;
+#endif
+  // 1-bit XBM (or graceful MSB-plane fallback on v1.1 / simulator).
+  gfx.fillScreen(1);
+  gfx.drawXBitmap(0, 0, data, SCREEN_W, SCREEN_H, 0);
+  return DrawResult::RenderedToCanvas;
+}
+
+bool previewBuffer(const uint8_t* data, size_t len) {
+  if (!data || !isValidSize(len)) return false;
+  ScopedNormalPolarity normalPolarity;
+  display.setDarkBorder(false);
+  const DrawResult r = renderLoaded(data, len, false);
+  if (r == DrawResult::RenderedToCanvas) {
+    display.fastmodeOff();
+    beginPageCanvas(false);
+    gfx.fillScreen(1);
+    gfx.drawXBitmap(0, 0, data, SCREEN_W, SCREEN_H, 0);
+    display.update();
+  }
+  display.setDarkBorder(ScreenSettings::darkModeEnabled());
+  return true;
+}
+
+bool previewSlot(int slot) {
+  static uint8_t buf[SCREENSAVER_GRAY_BYTES];
+  const size_t len = readSlot(slot, buf);
+  return len > 0 && previewBuffer(buf, len);
+}
+
+bool previewSingle() {
+  static uint8_t buf[SCREENSAVER_GRAY_BYTES];
+  const size_t len = readSingle(buf);
+  return len > 0 && previewBuffer(buf, len);
+}
+
+DrawResult drawNext(bool withLockBadge) {
+  static uint8_t buf[SCREENSAVER_GRAY_BYTES];
+
   if (s_mode == Mode::Single) {
-    File sf = FS.open("/sleep.bin", "r");
-    if (sf && sf.size() >= (size_t)SCREENSAVER_BYTES) {
-      static uint8_t sleepBuf[SCREENSAVER_BYTES];
-      sf.read(sleepBuf, SCREENSAVER_BYTES);
-      sf.close();
-      gfx.fillScreen(1);
-      gfx.drawXBitmap(0, 0, sleepBuf, SCREEN_W, SCREEN_H, 0);
-      return true;
-    }
-    if (sf) sf.close();
-    return false;
+    const size_t len = readSingle(buf);
+    if (len == 0) return DrawResult::None;
+    return renderLoaded(buf, len, withLockBadge);
   }
 
   int slots[MAX_SLOTS];
   int count = collectSlots(slots);
-  if (count == 0) return false;
+  if (count == 0) return DrawResult::None;
 
   int pick;
   uint32_t nextSeenMask = s_seenMask;
@@ -163,7 +223,7 @@ bool drawNext() {
       populatedMask |= (1u << static_cast<unsigned>(slots[i]));
     }
     const ShufflePick sp = pickShuffleSlot(populatedMask, s_seenMask, s_lastShown, esp_random());
-    if (sp.pick < 0) return false;
+    if (sp.pick < 0) return DrawResult::None;
     pick = sp.pick;
     nextSeenMask = sp.nextSeenMask;
   } else {
@@ -177,8 +237,8 @@ bool drawNext() {
     prefs.putInt(kKeyCycleIdx, nextIdx);
   }
 
-  static uint8_t buf[SCREENSAVER_BYTES];
-  if (!readSlot(pick, buf)) return false;
+  const size_t len = readSlot(pick, buf);
+  if (len == 0) return DrawResult::None;
 
   s_lastShown = pick;
   prefs.putInt(kKeyLastShown, pick);
@@ -187,9 +247,7 @@ bool drawNext() {
     prefs.putUInt(kKeySeenMask, s_seenMask);
   }
 
-  gfx.fillScreen(1);
-  gfx.drawXBitmap(0, 0, buf, SCREEN_W, SCREEN_H, 0);
-  return true;
+  return renderLoaded(buf, len, withLockBadge);
 }
 
 }  // namespace Screensavers
