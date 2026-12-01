@@ -1,6 +1,6 @@
 {
   "name": "Pala One (V1.2 display)",
-  "version": "v3.2.0-lf-18-g37b79cb",
+  "version": "v3.2.0-lf-19-gc58cae3",
   "new_install_skip_erase": true,
   "builds": [
     {
