@@ -155,7 +155,7 @@ bool drawNext() {
   int count = collectSlots(slots);
   if (count == 0) return false;
 
-  int pick = slots[0];
+  int pick;
   uint32_t nextSeenMask = s_seenMask;
   if (s_mode == Mode::Shuffle) {
     uint32_t populatedMask = 0u;
